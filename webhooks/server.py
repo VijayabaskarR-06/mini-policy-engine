@@ -8,6 +8,7 @@ import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from engine.metrics import METRICS
 from engine.mutate import apply_defaults, build_json_patch
 from engine.policy import Policy, load_policy_file
 from engine.validate import validate_resource
@@ -70,6 +71,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path in ("/healthz", "/health"):
             self._send_json(200, {"ok": True, "policy": POLICY.name, "rules": len(POLICY.rules)})
+            return
+        if self.path == "/metrics":
+            raw = METRICS.render_prometheus().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
             return
         self._send_json(404, {"error": "not found"})
 
