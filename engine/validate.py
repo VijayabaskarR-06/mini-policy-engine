@@ -6,6 +6,7 @@ so the Kubernetes admission webhook can report every broken rule in a single res
 """
 from __future__ import annotations
 
+from engine.metrics import METRICS
 from engine.policy import Policy, Rule
 
 
@@ -24,6 +25,12 @@ def validate_resource(resource: dict, policy: Policy) -> list[str]:
         violations += check_privileged(resource, rule)
         violations += check_registries(resource, rule)
         violations += check_resource_limits(resource, rule)
+    METRICS.record(
+        policy=policy.name,
+        kind=str(resource.get("kind") or "Unknown"),
+        violations=violations,
+        enforced=policy.enforce,
+    )
     return violations
 
 
