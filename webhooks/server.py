@@ -14,6 +14,23 @@ from engine.policy import Policy, load_policy_file
 from engine.validate import validate_resource
 
 DEFAULT_POLICY_PATH = Path(__file__).resolve().parents[1] / "policies" / "default.yaml"
+MAX_REQUEST_BYTES = 1_048_576  # 1 MiB ceiling so oversized AdmissionReview payloads cannot OOM the webhook
+
+
+class PayloadTooLargeError(ValueError):
+    """Raised when an incoming HTTP request exceeds MAX_REQUEST_BYTES."""
+
+
+def read_bounded_body(stream, content_length: int, max_bytes: int = MAX_REQUEST_BYTES) -> bytes:
+    """Read at most max_bytes from the request body, rejecting oversized payloads before allocation."""
+    if content_length < 0:
+        raise ValueError("Invalid Content-Length header")
+    if content_length > max_bytes:
+        raise PayloadTooLargeError(f"Request body exceeds {max_bytes} byte limit")
+    raw = stream.read(content_length)
+    if len(raw) > max_bytes:
+        raise PayloadTooLargeError(f"Request body exceeds {max_bytes} byte limit")
+    return raw
 
 
 def load_active_policy() -> Policy:
@@ -83,8 +100,21 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
-        length = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(length))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = read_bounded_body(self.rfile, length)
+            body = json.loads(raw.decode("utf-8"))
+        except PayloadTooLargeError as exc:
+            self._send_json(413, {"error": str(exc), "max_bytes": MAX_REQUEST_BYTES})
+            return
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json(400, {"error": f"Invalid JSON payload: {exc}"})
+            return
+
+        if not isinstance(body, dict) or "request" not in body:
+            self._send_json(400, {"error": "Expected Kubernetes AdmissionReview payload with 'request' field"})
+            return
+
         include_patch = self.path.startswith("/mutate")
         out = handle_admission(body, POLICY, include_patch=include_patch)
         self._send_json(200, out)
