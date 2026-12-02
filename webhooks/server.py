@@ -8,12 +8,16 @@ import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import yaml
+
 from engine.metrics import METRICS
 from engine.mutate import apply_defaults, build_json_patch
 from engine.policy import Policy, load_policy_file
 from engine.validate import validate_resource
 
-DEFAULT_POLICY_PATH = Path(__file__).resolve().parents[1] / "policies" / "default.yaml"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_POLICY_PATH = REPO_ROOT / "policies" / "default.yaml"
+PLAYGROUND_HTML = Path(__file__).resolve().parent / "playground.html"
 MAX_REQUEST_BYTES = 1_048_576  # 1 MiB ceiling so oversized AdmissionReview payloads cannot OOM the webhook
 
 
@@ -86,6 +90,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self) -> None:
+        if self.path == "/" and PLAYGROUND_HTML.exists():
+            raw = PLAYGROUND_HTML.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        if self.path == "/api/presets":
+            policies = {p.name: p.read_text(encoding="utf-8") for p in sorted((REPO_ROOT / "policies").glob("*.yaml"))}
+            examples = {p.name: p.read_text(encoding="utf-8") for p in sorted((REPO_ROOT / "examples").glob("*.yaml"))}
+            self._send_json(200, {"policies": policies, "examples": examples})
+            return
         if self.path in ("/healthz", "/health"):
             self._send_json(200, {"ok": True, "policy": POLICY.name, "rules": len(POLICY.rules)})
             return
@@ -109,6 +126,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         except (ValueError, json.JSONDecodeError) as exc:
             self._send_json(400, {"error": f"Invalid JSON payload: {exc}"})
+            return
+
+        if self.path == "/api/evaluate" and isinstance(body, dict):
+            policy_name = Path(str(body.get("policy") or "production.yaml")).name
+            policy_file = REPO_ROOT / "policies" / policy_name
+            if not policy_file.exists():
+                self._send_json(404, {"error": f"Unknown policy '{policy_name}'"})
+                return
+            try:
+                manifest = yaml.safe_load(str(body.get("manifest_yaml") or "")) or {}
+            except yaml.YAMLError as exc:
+                self._send_json(400, {"error": f"Invalid manifest YAML: {exc}"})
+                return
+            policy = load_policy_file(policy_file)
+            review = handle_admission({"request": {"uid": "playground-eval", "object": manifest}}, policy, include_patch=True)
+            violations = validate_resource(apply_defaults(copy.deepcopy(manifest)), policy)
+            self._send_json(200, {"review": review, "violations": violations})
             return
 
         if not isinstance(body, dict) or "request" not in body:
