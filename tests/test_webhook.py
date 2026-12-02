@@ -1,8 +1,11 @@
 import base64
+import io
 import json
 
+import pytest
+
 from engine.policy import Policy, Rule
-from webhooks.server import handle_admission
+from webhooks.server import MAX_REQUEST_BYTES, PayloadTooLargeError, handle_admission, read_bounded_body
 
 
 def test_handle_admission_allows_valid_pod_and_attaches_json_patch():
@@ -36,3 +39,9 @@ def test_handle_admission_audit_mode_warns_without_blocking():
     out = handle_admission(review, policy)
     assert out["response"]["allowed"] is True
     assert out["response"]["warnings"] == ["labels: missing label 'team'"]
+
+
+def test_read_bounded_body_rejects_oversized_payloads():
+    with pytest.raises(PayloadTooLargeError):
+        read_bounded_body(io.BytesIO(b"x" * 64), MAX_REQUEST_BYTES + 1)
+    assert read_bounded_body(io.BytesIO(b'{"ok":true}'), 11) == b'{"ok":true}'
