@@ -46,13 +46,16 @@ _RULE_FIELDS = {
 def load_policy(text: str) -> Policy:
     """Parse a policy from YAML. Unknown keys are ignored on purpose for forward compatibility."""
     data: dict[str, Any] = yaml.safe_load(text) or {}
+    name = data.get("name")
+    if name is None or (isinstance(name, str) and not name.strip()):
+        raise ValueError("Policy YAML must define a non-empty 'name' field")
     rules = [
         Rule(**{k: v for k, v in raw_rule.items() if k in _RULE_FIELDS})
         for raw_rule in data.get("rules", [])
         if isinstance(raw_rule, dict)
     ]
     return Policy(
-        name=data["name"],
+        name=name,
         rules=rules,
         enforce=bool(data.get("enforce", True)),
         description=str(data.get("description", "")),

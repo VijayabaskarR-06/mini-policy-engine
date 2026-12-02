@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from engine.policy import load_policy, load_policy_file
 
 
@@ -27,3 +29,18 @@ def test_load_bundled_policies():
         policy = load_policy_file(root / name)
         assert policy.name
         assert len(policy.rules) >= 2
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "rules: []",
+        "name:\nrules: []",
+        "name: ''\nrules: []",
+        "name: '   '\nrules: []",
+        "",
+    ],
+)
+def test_load_policy_rejects_missing_or_blank_name(raw):
+    with pytest.raises(ValueError, match="Policy YAML must define a non-empty 'name' field"):
+        load_policy(raw)
