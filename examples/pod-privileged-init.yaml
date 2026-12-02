@@ -1,5 +1,4 @@
-# Reproducer for the privileged initContainer gap:
-# check_privileged currently inspects spec.containers only, allowing privileged initContainers through.
+# A privileged initContainer: rejected by deny_privileged, like a privileged container.
 apiVersion: v1
 kind: Pod
 metadata:

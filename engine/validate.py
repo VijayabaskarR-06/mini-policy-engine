@@ -55,15 +55,19 @@ def check_labels(resource: dict, rule: Rule) -> list[str]:
 
 
 def check_privileged(resource: dict, rule: Rule) -> list[str]:
-    """Reject privileged containers in spec.containers."""
+    """Reject privileged containers in spec.containers and spec.initContainers."""
     if not rule.deny_privileged:
         return []
-    containers = (resource.get("spec") or {}).get("containers") or []
-    return [
-        f"{rule.name}: container '{c.get('name', 'unnamed')}' must not be privileged"
-        for c in containers
-        if (c.get("securityContext") or {}).get("privileged")
-    ]
+    spec = resource.get("spec") or {}
+    violations: list[str] = []
+    for field_name, label in (("initContainers", "init container"), ("containers", "container")):
+        for c in spec.get(field_name) or []:
+            if not isinstance(c, dict):
+                continue
+            security_context = c.get("securityContext")
+            if isinstance(security_context, dict) and security_context.get("privileged"):
+                violations.append(f"{rule.name}: {label} '{c.get('name', 'unnamed')}' must not be privileged")
+    return violations
 
 
 def check_registries(resource: dict, rule: Rule) -> list[str]:
